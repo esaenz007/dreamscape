@@ -1,0 +1,89 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dreamscape - AI Transform</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; margin:0; padding:0; }
+    header { padding: 12px 16px; background:#111; color:#fff; display:flex; gap:16px; align-items:center; }
+    main { padding:12px 16px; display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+    section { border:1px solid #ddd; border-radius:8px; padding:12px; }
+    img { max-width:100%; }
+  </style>
+  <script>
+    async function runAI(ev){
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const res = await fetch('/api/ai/transform', { method:'POST', body: fd });
+      if (!res.ok) { alert('AI transform failed'); return; }
+      const ct = res.headers.get('content-type');
+      if (ct && ct.includes('application/json')){
+        const data = await res.json();
+        // saved to gallery, show it
+        document.querySelector('#out').src = '/media/' + data.path;
+      } else {
+        const blob = await res.blob();
+        document.querySelector('#out').src = URL.createObjectURL(blob);
+      }
+    }
+    async function sendProjector(){
+      const img = document.querySelector('#out');
+      if (!img.src) { alert('No result'); return; }
+      let blob;
+      if (img.src.startsWith('blob:')){
+        const resp = await fetch(img.src); blob = await resp.blob();
+      } else {
+        const fd = new FormData();
+        fd.set('content_type','image'); fd.set('url', img.src.replace(location.origin, ''));
+        await fetch('/api/projector/show', { method:'POST', body: fd });
+        alert('Sent to projector'); return;
+      }
+      const fd = new FormData(); fd.set('content_type','image'); fd.set('image', new File([blob],'ai.jpg',{type:'image/jpeg'}));
+      await fetch('/api/projector/show',{method:'POST', body: fd}); alert('Sent to projector');
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <div>Dreamscape</div>
+    <nav style="display:flex; gap:12px;">
+      <a href="/" style="color:#9cf;">Camera</a>
+      <a href="/gallery" style="color:#9cf;">Gallery</a>
+      <a href="/slideshow" style="color:#9cf;">Slideshow</a>
+      <a href="/projector" target="_blank" style="color:#9cf;">Open Projector</a>
+    </nav>
+  </header>
+  <main>
+    <section>
+      <h3>Stability AI - Control</h3>
+      <form onsubmit="runAI(event)" enctype="multipart/form-data">
+        <div><input type="file" name="base_image" accept="image/*" required /></div>
+        <div>
+          <label>Control Type</label>
+          <select name="control_type" required>
+            <option value="canny">canny</option>
+            <option value="depth">depth</option>
+            <option value="pose">pose</option>
+            <option value="style">style</option>
+            <option value="tile">tile</option>
+          </select>
+        </div>
+        <div><label>Control Strength</label><input name="control_strength" type="number" min="0" max="1" step="0.01" value="0.65" /></div>
+        <div><label>Prompt</label><input name="prompt" style="width:100%" placeholder="Describe the target" /></div>
+        <div><label>Seed</label><input name="seed" type="number" /></div>
+        <div><label>Aspect Ratio</label><input name="aspect_ratio" value="16:9" /></div>
+        <div><label>Fidelity (style)</label><input name="fidelity" placeholder="optional" /></div>
+        <div><label>Save to gallery</label><input type="checkbox" name="save" checked /></div>
+        <div><button type="submit">Run</button></div>
+      </form>
+    </section>
+    <section>
+      <h3>Result</h3>
+      <img id="out" />
+      <div style="margin-top:8px;"><button onclick="sendProjector()">Send to Projector</button></div>
+    </section>
+  </main>
+</body>
+</html>
+

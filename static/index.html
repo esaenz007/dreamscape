@@ -1,0 +1,184 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dreamscape - Camera & Align</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; margin: 0; padding: 0; }
+    header { padding: 12px 16px; background: #111; color: #fff; display:flex; gap:16px; align-items:center; }
+    main { padding: 12px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    section { border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
+    #preview, #transformPreview { width: 100%; max-height: 70vh; object-fit: contain; background:#000; }
+    .row { display:flex; gap:8px; align-items:center; flex-wrap: wrap; }
+    label { font-size: 12px; color:#444; }
+    canvas { background:#000; width:100%; height:auto; max-height:70vh; }
+    .points { font-size:12px; color:#333; white-space: pre; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>Dreamscape</div>
+    <nav style="display:flex; gap:12px;">
+      <a href="/gallery" style="color:#9cf;">Gallery</a>
+      <a href="/ai" style="color:#9cf;">AI</a>
+      <a href="/slideshow" style="color:#9cf;">Slideshow</a>
+      <a href="/projector" target="_blank" style="color:#9cf;">Open Projector</a>
+    </nav>
+  </header>
+  <main>
+    <section>
+      <h3>Camera</h3>
+      <div class="row">
+        <label>Source:</label>
+        <select id="sourceType">
+          <option value="pi">Pi Camera</option>
+          <option value="usb">USB</option>
+          <option value="ip">IP</option>
+        </select>
+        <input id="device" placeholder="/dev/video0 or 0 or rtsp://..." style="min-width:260px;" />
+        <input id="width" type="number" value="1920" style="width:90px;" />
+        <input id="height" type="number" value="1080" style="width:90px;" />
+        <input id="fps" type="number" value="30" style="width:70px;" />
+        <button id="applyCfg">Apply</button>
+      </div>
+      <div style="margin-top:8px;">
+        <img id="preview" src="/api/stream" />
+      </div>
+      <div class="row" style="margin-top:8px;">
+        <button id="snap">Capture Snapshot</button>
+        <a id="dlSnap" download="snapshot.jpg" style="display:none;">Download</a>
+      </div>
+    </section>
+
+    <section>
+      <h3>Homography Align</h3>
+      <div class="row">
+        <label>Click 4+ points (src)</label>
+        <label>→ Provide 4+ destination points</label>
+        <label>Tolerance:</label>
+        <input id="tolerance" type="range" min="1" max="10" value="3" />
+        <span id="tolVal">3</span> px
+      </div>
+      <canvas id="canvas" width="1920" height="1080"></canvas>
+      <div class="row">
+        <textarea id="dstPoints" rows="3" cols="48" placeholder='Destination points JSON e.g. [[0,0],[1919,0],[1919,1079],[0,1079]]'></textarea>
+      </div>
+      <div class="row">
+        <button id="doWarp">Preview Transform</button>
+        <button id="sendProj">Send to Projector</button>
+        <input id="projectName" placeholder="Project name" />
+        <button id="saveBase">Save as Base Image</button>
+      </div>
+      <div style="margin-top:8px;">
+        <img id="transformPreview" />
+      </div>
+      <div class="points" id="srcPtsOut"></div>
+    </section>
+  </main>
+
+  <script>
+    const qs = sel => document.querySelector(sel);
+    qs('#applyCfg').onclick = async () => {
+      const fd = new FormData();
+      fd.set('source_type', qs('#sourceType').value);
+      fd.set('device', qs('#device').value);
+      fd.set('width', qs('#width').value);
+      fd.set('height', qs('#height').value);
+      fd.set('fps', qs('#fps').value);
+      await fetch('/api/camera/config', { method:'POST', body: fd });
+      qs('#preview').src = '/api/stream?' + Date.now();
+    };
+    qs('#tolerance').oninput = () => { qs('#tolVal').textContent = qs('#tolerance').value; };
+
+    // Snapshot to canvas
+    const canvas = qs('#canvas');
+    const ctx = canvas.getContext('2d');
+    let currentSnap = null;
+    let srcPoints = [];
+
+    qs('#snap').onclick = async () => {
+      const res = await fetch('/api/snapshot');
+      if (!res.ok) { alert('No camera frame'); return; }
+      const blob = await res.blob();
+      currentSnap = await createImageBitmap(blob);
+      canvas.width = currentSnap.width; canvas.height = currentSnap.height;
+      ctx.drawImage(currentSnap, 0, 0);
+      srcPoints = [];
+      qs('#srcPtsOut').textContent = '';
+      // download link
+      qs('#dlSnap').href = URL.createObjectURL(blob); qs('#dlSnap').style.display='inline';
+    };
+
+    canvas.addEventListener('click', (e) => {
+      if (!currentSnap) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.round((e.clientX - rect.left) * (canvas.width / rect.width));
+      const y = Math.round((e.clientY - rect.top) * (canvas.height / rect.height));
+      srcPoints.push([x,y]);
+      drawPoints();
+    });
+
+    function drawPoints(){
+      ctx.drawImage(currentSnap,0,0);
+      ctx.fillStyle = 'lime'; ctx.strokeStyle='cyan'; ctx.lineWidth=2;
+      for(let i=0;i<srcPoints.length;i++){
+        const [x,y]=srcPoints[i];
+        ctx.beginPath(); ctx.arc(x,y,5,0,Math.PI*2); ctx.fill();
+        ctx.fillStyle='white'; ctx.font='12px monospace'; ctx.fillText(String(i+1), x+6, y-6);
+        ctx.fillStyle='lime';
+      }
+      qs('#srcPtsOut').textContent = 'src points: ' + JSON.stringify(srcPoints);
+    }
+
+    qs('#doWarp').onclick = async () => {
+      if (!currentSnap) { alert('Take a snapshot first'); return; }
+      if (srcPoints.length < 4) { alert('Need at least 4 src points'); return; }
+      let dstPts;
+      try { dstPts = JSON.parse(qs('#dstPoints').value || '[]'); } catch(e){ alert('Bad destination points JSON'); return; }
+      if (!dstPts || dstPts.length < 4) { alert('Provide at least 4 destination points'); return; }
+      const blob = await canvasToJpeg(canvas);
+      const fd = new FormData();
+      fd.set('image', new File([blob], 'snap.jpg', {type:'image/jpeg'}));
+      fd.set('src_points', JSON.stringify(srcPoints));
+      fd.set('dst_points', JSON.stringify(dstPts));
+      fd.set('out_width', 1920); fd.set('out_height', 1080);
+      fd.set('tolerance', qs('#tolerance').value);
+      const res = await fetch('/api/homography/warp', {method:'POST', body: fd});
+      if (!res.ok){ alert('Warp failed'); return; }
+      const outBlob = await res.blob();
+      qs('#transformPreview').src = URL.createObjectURL(outBlob);
+      qs('#transformPreview')._blob = outBlob; // stash
+    };
+
+    qs('#sendProj').onclick = async () => {
+      const blob = qs('#transformPreview')._blob;
+      if (!blob) { alert('No transformed image to send'); return; }
+      const fd = new FormData();
+      fd.set('content_type', 'image');
+      fd.set('image', new File([blob], 'warp.jpg', {type:'image/jpeg'}));
+      await fetch('/api/projector/show', { method:'POST', body: fd });
+      alert('Sent to projector');
+    };
+
+    qs('#saveBase').onclick = async () => {
+      const name = qs('#projectName').value.trim();
+      if (!name) { alert('Enter project name'); return; }
+      // ensure project exists
+      const p = await fetch('/api/project/create', { method:'POST', body: new URLSearchParams({name})}).then(r=>r.json());
+      const blob = qs('#transformPreview')._blob;
+      if (!blob) { alert('No transformed image'); return; }
+      const fd = new FormData();
+      fd.set('file', new File([blob], 'base.jpg', {type:'image/jpeg'}));
+      const res = await fetch(`/api/project/${p.id}/add_base`, { method:'POST', body: fd });
+      if (!res.ok) { alert('Failed to save base image'); return; }
+      alert('Saved as base image');
+    };
+
+    async function canvasToJpeg(c){
+      return await new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
+    }
+  </script>
+</body>
+</html>
+

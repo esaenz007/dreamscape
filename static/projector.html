@@ -1,0 +1,60 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Projector</title>
+  <style>
+    html, body { margin:0; padding:0; background:#000; height:100%; overflow:hidden; }
+    #stage { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:#000; }
+    img, video { max-width:100%; max-height:100%; }
+    audio { display:none; }
+  </style>
+</head>
+<body>
+  <div id="stage"></div>
+  <script>
+    const stage = document.querySelector('#stage');
+    const ws = new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/ws/projector');
+    ws.onmessage = (ev) => {
+      try { var msg = JSON.parse(ev.data); } catch(e){ return; }
+      show(msg);
+    };
+    function show(msg){
+      stage.innerHTML='';
+      if (msg.type==='image'){
+        const img = new Image(); img.src = msg.data_url || msg.url; stage.appendChild(img);
+      } else if (msg.type==='video'){
+        const v = document.createElement('video'); v.src = msg.url; v.autoplay=true; v.loop=true; v.controls=false; stage.appendChild(v);
+      } else if (msg.type==='audio'){
+        const a = document.createElement('audio'); a.src = msg.url; a.autoplay=true; a.controls=false; stage.appendChild(a);
+      } else if (msg.type==='slideshow'){
+        runSlideshow(msg.payload);
+      }
+    }
+    async function runSlideshow(payload){
+      // payload: { mediaTrack: [{url, delaySec}], audioTrack: [{url, startSec}] }
+      let idx = 0; let audioEls=[]; let running=true;
+      const playNext = async () => {
+        if (!running) return; const item = payload.mediaTrack[idx % payload.mediaTrack.length];
+        stage.innerHTML='';
+        if (item.url.endsWith('.mp4')){
+          const v = document.createElement('video'); v.src = item.url; v.autoplay=true; v.loop=false; v.controls=false; stage.appendChild(v);
+        } else {
+          const img = new Image(); img.src = item.url; stage.appendChild(img);
+        }
+        setTimeout(()=>{ idx++; playNext(); }, Math.max(200, (item.delaySec||3)*1000));
+      };
+      // audio track schedule
+      for(const a of payload.audioTrack||[]){
+        const el = document.createElement('audio'); el.src = a.url; el.controls=false; stage.appendChild(el);
+        audioEls.push({el, start:a.startSec||0});
+      }
+      // stagger audio starts
+      audioEls.forEach(({el, start})=> setTimeout(()=>{ el.play(); }, start*1000));
+      playNext();
+    }
+  </script>
+</body>
+</html>
+

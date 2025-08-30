@@ -1,0 +1,127 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dreamscape - Slideshow</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; margin:0; padding:0; }
+    header { padding: 12px 16px; background:#111; color:#fff; display:flex; gap:16px; align-items:center; }
+    main { padding:12px 16px; display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+    section { border:1px solid #ddd; border-radius:8px; padding:12px; }
+    .list { max-height:60vh; overflow:auto; border:1px dashed #ccc; padding:8px; }
+    input[type='number']{ width:90px; }
+  </style>
+  <script>
+    let media = [];
+    async function load(){
+      media = await fetch('/api/gallery').then(r=>r.json());
+      renderMedia(); renderTracks();
+    }
+    function renderMedia(){
+      const el = document.querySelector('#media');
+      el.innerHTML='';
+      for(const m of media){
+        if (m.type==='audio' || m.type==='image' || (m.type==='video' && m.path.endsWith('.mp4'))){
+          const d = document.createElement('div');
+          d.innerHTML = `<label><input type='checkbox' data-id='${m.id}'/> [${m.type}] ${m.title||m.path}</label>`;
+          el.appendChild(d);
+        }
+      }
+    }
+    function selectedMedia(){
+      const ids = Array.from(document.querySelectorAll('#media input:checked')).map(i=>Number(i.getAttribute('data-id')));
+      return media.filter(m=>ids.includes(m.id));
+    }
+    function renderTracks(){
+      const mediaTrack = document.querySelector('#mediaTrack');
+      const audioTrack = document.querySelector('#audioTrack');
+      mediaTrack.innerHTML=''; audioTrack.innerHTML='';
+    }
+    function addToMediaTrack(){
+      const sel = selectedMedia().filter(m=>m.type!=='audio');
+      const mt = document.querySelector('#mediaTrack');
+      for(const m of sel){
+        const row = document.createElement('div');
+        row.innerHTML = `${m.title||m.path} delay:<input type='number' step='0.5' min='0' value='3'/>s`;
+        row.dataset.id = m.id; mt.appendChild(row);
+      }
+    }
+    function addToAudioTrack(){
+      const sel = selectedMedia().filter(m=>m.type==='audio');
+      const at = document.querySelector('#audioTrack');
+      for(const m of sel){
+        const row = document.createElement('div');
+        row.innerHTML = `${m.title||m.path} start:<input type='number' step='0.5' min='0' value='0'/>s`;
+        row.dataset.id = m.id; at.appendChild(row);
+      }
+    }
+    async function saveSlideshow(){
+      const mt = Array.from(document.querySelector('#mediaTrack').children).map(ch=>({
+        mediaId: Number(ch.dataset.id), delaySec: Number(ch.querySelector('input').value)
+      }));
+      const at = Array.from(document.querySelector('#audioTrack').children).map(ch=>({
+        mediaId: Number(ch.dataset.id), startSec: Number(ch.querySelector('input').value)
+      }));
+      const name = document.querySelector('#name').value || 'Untitled';
+      const payload = { name, mediaTrack: await resolveUrls(mt), audioTrack: await resolveUrls(at) };
+      const res = await fetch('/api/slideshow', { method:'POST', body: new URLSearchParams({ data: JSON.stringify(payload) }) });
+      const out = await res.json();
+      document.querySelector('#sid').textContent = out.id;
+    }
+    async function resolveUrls(items){
+      // Map mediaId->url
+      const map = new Map(media.map(m=>[m.id, '/media/'+m.path]));
+      return items.map(it=>({ ...it, url: map.get(it.mediaId) }));
+    }
+    async function sendToProjector(){
+      const sid = document.querySelector('#sid').textContent.trim();
+      if (!sid){ alert('Save a slideshow first'); return; }
+      const payload = await fetch('/api/slideshow/'+sid).then(r=>r.json());
+      const fd = new FormData();
+      fd.set('content_type','slideshow');
+      // Using /api/projector/show expects JSON payload for slideshow; reuse URL/send via ws directly would need custom route.
+      // Workaround: send a fetch to /projector via WS by hitting a tiny helper endpoint is not available; instead, use image type for now is not suitable.
+      // Alternate: Open projector page and paste ID; but we can transmit via a small fetch to a hidden route. For simplicity, send via WebSocket from here.
+      const ws = new WebSocket((location.protocol==='https:'?'wss':'ws')+'://'+location.host+'/ws/projector');
+      ws.onopen = ()=> { ws.send('ping'); ws.send(JSON.stringify({ type:'slideshow', payload })); setTimeout(()=>ws.close(), 500); };
+    }
+    window.addEventListener('DOMContentLoaded', load);
+  </script>
+</head>
+<body>
+  <header>
+    <div>Dreamscape</div>
+    <nav style="display:flex; gap:12px;">
+      <a href="/" style="color:#9cf;">Camera</a>
+      <a href="/gallery" style="color:#9cf;">Gallery</a>
+      <a href="/ai" style="color:#9cf;">AI</a>
+      <a href="/projector" target="_blank" style="color:#9cf;">Open Projector</a>
+    </nav>
+  </header>
+  <main>
+    <section>
+      <h3>Media</h3>
+      <div id="media" class="list"></div>
+      <div style="margin-top:8px; display:flex; gap:8px;">
+        <button onclick="addToMediaTrack()">Add to Media Track</button>
+        <button onclick="addToAudioTrack()">Add to Audio Track</button>
+      </div>
+    </section>
+    <section>
+      <h3>Tracks</h3>
+      <div><label>Name</label> <input id="name" placeholder="My Show" /></div>
+      <h4>Media Track</h4>
+      <div id="mediaTrack" class="list"></div>
+      <h4>Audio Track</h4>
+      <div id="audioTrack" class="list"></div>
+      <div style="margin-top:8px; display:flex; gap:8px;">
+        <button onclick="saveSlideshow()">Save</button>
+        <span>Saved ID: <b id="sid"></b></span>
+        <button onclick="sendToProjector()">Send to Projector</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
+

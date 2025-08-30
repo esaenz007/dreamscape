@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dreamscape - Gallery</title>
+  <style>
+    body { font-family: system-ui, Arial, sans-serif; margin:0; padding:0; }
+    header { padding: 12px 16px; background:#111; color:#fff; display:flex; gap:16px; align-items:center; }
+    main { padding:12px 16px; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:12px; }
+    .card { border:1px solid #ddd; border-radius:8px; padding:8px; display:flex; flex-direction:column; gap:6px; }
+    img, video, audio { max-width:100%; }
+  </style>
+  <script>
+    async function load(){
+      const res = await fetch('/api/gallery');
+      const items = await res.json();
+      const grid = document.querySelector('.grid');
+      grid.innerHTML = '';
+      for(const it of items){
+        const el = document.createElement('div'); el.className='card';
+        el.innerHTML = `<div><small>${it.type}</small> <b>${it.title||''}</b></div>`;
+        if (it.type==='image') el.innerHTML += `<img src="/media/${it.path}"/>`;
+        else if (it.type==='video') el.innerHTML += `<video controls src="/media/${it.path}"></video>`;
+        else el.innerHTML += `<audio controls src="/media/${it.path}"></audio>`;
+        const btns = document.createElement('div');
+        btns.innerHTML = `<button data-url="/media/${it.path}">Send to Projector</button>`;
+        btns.onclick = async (e)=>{
+          const url = e.target.getAttribute('data-url');
+          if (!url) return;
+          const fd = new FormData();
+          fd.set('content_type', it.type);
+          fd.set('url', url);
+          await fetch('/api/projector/show', {method:'POST', body: fd});
+          alert('Sent to projector');
+        }
+        el.appendChild(btns);
+        grid.appendChild(el);
+      }
+    }
+    async function onUpload(ev){
+      ev.preventDefault();
+      const fd = new FormData(ev.target);
+      const res = await fetch('/api/gallery/upload', { method:'POST', body: fd });
+      if (res.ok) { ev.target.reset(); load(); }
+      else alert('Upload failed');
+    }
+    window.addEventListener('DOMContentLoaded', load);
+  </script>
+</head>
+<body>
+  <header>
+    <div>Dreamscape</div>
+    <nav style="display:flex; gap:12px;">
+      <a href="/" style="color:#9cf;">Camera</a>
+      <a href="/ai" style="color:#9cf;">AI</a>
+      <a href="/slideshow" style="color:#9cf;">Slideshow</a>
+      <a href="/projector" target="_blank" style="color:#9cf;">Open Projector</a>
+    </nav>
+  </header>
+  <main>
+    <form onsubmit="onUpload(event)" style="margin-bottom:12px; display:flex; gap:8px; align-items:center;">
+      <input type="file" name="file" required />
+      <select name="media_type">
+        <option value="image">image</option>
+        <option value="video">video</option>
+        <option value="audio">audio</option>
+      </select>
+      <input name="title" placeholder="Title" />
+      <button type="submit">Upload</button>
+    </form>
+    <div class="grid"></div>
+  </main>
+</body>
+</html>
+
